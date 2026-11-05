@@ -27,6 +27,7 @@ use crownos_config::schema::{Compositor, appearance, wifi};
 use crownui::prelude::{Cx, Runtime, Signal};
 
 use crate::config::{Section, Settings};
+use crate::net::android::{AndroidState, android_worker};
 use crate::net::audio::{Microphones, follow_microphones};
 use crate::net::crownlink::{CrossDeviceState, crownlink_worker};
 use crate::net::outputs::{Monitor, OutputState, output_worker};
@@ -61,6 +62,8 @@ pub struct Store {
     pub voice: Signal<VoiceState>,
     /// crownos-updated: the next release and the update step in progress.
     pub updates: Signal<UpdatesState>,
+    /// crown-androidd and the Android setup, for the Android apps page.
+    pub android: Signal<AndroidState>,
 }
 
 impl Store {
@@ -90,6 +93,7 @@ impl Store {
             microphones: runtime.signal(Microphones::default()),
             voice: runtime.signal(VoiceState::default()),
             updates: runtime.signal(UpdatesState::default()),
+            android: runtime.signal(AndroidState::default()),
         }
     }
 
@@ -107,6 +111,7 @@ impl Store {
         plugins_worker(cx, self.plugins);
         voice_worker(cx, self.voice);
         updates_worker(cx, self.updates);
+        android_worker(cx, self.android);
     }
 
     // --- MARK: Config delegation ---

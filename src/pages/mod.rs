@@ -11,6 +11,7 @@
 //! lists from the live plugin list.
 
 mod accounts;
+mod android;
 mod appearance;
 mod bluetooth;
 mod cross_device;
@@ -98,6 +99,7 @@ pub static GROUPS: &[PageGroup] = &[
         pages: &[
             keybinds::PAGE,
             notifications::PAGE,
+            android::PAGE,
             screenshot::PAGE,
             windows_apps::PAGE,
             setup::BROWSER_PAGE,
