@@ -5,8 +5,8 @@ use tokio::time::{Instant, sleep_until};
 use update_client::ClientError;
 
 use super::daemon::Daemon;
-use super::reboot::reboot_computer;
-use super::{RestartKind, UpdatesCommand, UpdatesEvent};
+use super::reboot::{failure_message, reboot_computer};
+use super::{RestartKind, UpdatesCommand, UpdatesEvent, Verb};
 use crate::net::session::restart_session;
 use crate::util::worker::MessageProxy;
 
@@ -48,23 +48,22 @@ pub(super) async fn run(
 }
 
 async fn execute(daemon: &mut Daemon, command: UpdatesCommand) {
-    if command == UpdatesCommand::RebootComputer {
+    let Some(verb) = command.verb() else {
         if let Err(error) = reboot_computer().await {
-            daemon.say(UpdatesEvent::Error(format!(
-                "The computer did not restart: {error:#}"
-            )));
+            daemon.say(UpdatesEvent::RebootFailed(failure_message(&format!(
+                "{error:#}"
+            ))));
         }
         return;
-    }
+    };
     let Some(client) = daemon.client().await else {
         return;
     };
-    let accepted: Result<(), ClientError> = match command {
-        UpdatesCommand::Check => client.check().await,
-        UpdatesCommand::Download => client.download().await,
-        UpdatesCommand::Apply => client.apply().await,
-        UpdatesCommand::Restart(_) => client.restart().await,
-        UpdatesCommand::RebootComputer => return,
+    let accepted: Result<(), ClientError> = match verb {
+        Verb::Check => client.check().await,
+        Verb::Download => client.download().await,
+        Verb::Apply => client.apply().await,
+        Verb::Restart => client.restart().await,
     };
     match accepted {
         Ok(()) if command == UpdatesCommand::Restart(RestartKind::Session) => {

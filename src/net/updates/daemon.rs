@@ -14,13 +14,18 @@ const LONGEST_RETRY: Duration = Duration::from_secs(10);
 
 const NOT_ALLOWED: &str = "Only an administrator can update this computer.";
 
-/// Invariant: `client` being `None` comes with a `retry_at`, except after
-/// [`Daemon::require_restart`]: the daemon stays old until the computer restarts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Outage {
+    Offline,
+    RestartRequired,
+}
+
+/// Invariant: `client` being `None` always comes with a `retry_at`.
 pub(super) struct Daemon {
     pub(super) client: Option<UpdateClient>,
     pub(super) retry_at: Option<Instant>,
     backoff: Duration,
-    announced_offline: bool,
+    announced_outage: Option<Outage>,
     proxy: MessageProxy<UpdatesEvent>,
 }
 
@@ -30,7 +35,7 @@ impl Daemon {
             client: None,
             retry_at: Some(Instant::now()),
             backoff: FIRST_RETRY,
-            announced_offline: false,
+            announced_outage: None,
             proxy,
         }
     }
@@ -56,7 +61,7 @@ impl Daemon {
             Ok((client, snapshot)) => {
                 self.client = Some(client);
                 self.backoff = FIRST_RETRY;
-                self.announced_offline = false;
+                self.announced_outage = None;
                 self.say(UpdatesEvent::Online);
                 self.say(UpdatesEvent::Snapshot(Box::new(snapshot)));
             }
@@ -65,10 +70,15 @@ impl Daemon {
         }
     }
 
+    /// The daemon is older than this app. It is asked again at the longest
+    /// delay, because a restarted daemon answers again.
     fn require_restart(&mut self) {
         self.client = None;
-        self.retry_at = None;
-        self.say(UpdatesEvent::RestartRequired);
+        self.retry_at = Some(Instant::now() + LONGEST_RETRY);
+        if self.announced_outage != Some(Outage::RestartRequired) {
+            self.announced_outage = Some(Outage::RestartRequired);
+            self.say(UpdatesEvent::RestartRequired);
+        }
     }
 
     /// Drop the client, arm the retry with backoff, say so once per outage.
@@ -76,8 +86,8 @@ impl Daemon {
         self.client = None;
         self.retry_at = Some(Instant::now() + self.backoff);
         self.backoff = (self.backoff * 2).min(LONGEST_RETRY);
-        if !self.announced_offline {
-            self.announced_offline = true;
+        if self.announced_outage != Some(Outage::Offline) {
+            self.announced_outage = Some(Outage::Offline);
             self.say(UpdatesEvent::Offline);
         }
     }

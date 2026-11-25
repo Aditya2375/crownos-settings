@@ -40,6 +40,8 @@ pub struct UpdatesState {
     pub error: Option<String>,
     /// Why the daemon refused to apply, until the next command.
     pub apply_blocked: Option<String>,
+    /// A reboot was asked for and has not failed, so the computer is going down.
+    pub rebooting: bool,
     dismissed_failure: Option<Failure>,
 }
 
@@ -49,6 +51,12 @@ impl UpdatesState {
     }
 
     pub fn request(&mut self, command: UpdatesCommand) {
+        if command == UpdatesCommand::RebootComputer {
+            if self.rebooting {
+                return;
+            }
+            self.rebooting = true;
+        }
         self.error = None;
         self.apply_blocked = None;
         let Some(sender) = self.sender.as_ref() else {
@@ -146,6 +154,10 @@ impl UpdatesState {
                 }
             }
             UpdatesEvent::Error(message) => self.error = Some(message),
+            UpdatesEvent::RebootFailed(message) => {
+                self.rebooting = false;
+                self.error = Some(message);
+            }
             UpdatesEvent::PowerRequired(message) => self.apply_blocked = Some(message),
             UpdatesEvent::SessionRestartFailed(message) => {
                 self.error = Some(format!(
@@ -313,6 +325,26 @@ mod tests {
         assert_eq!(state.link, Link::RestartRequired);
         assert_eq!(state.snapshot, None);
         assert!(state.refuses(Verb::Check));
+    }
+
+    #[test]
+    fn a_reboot_is_asked_once_until_it_fails() {
+        let (sender, mut receiver) = unbounded_channel();
+        let mut state = UpdatesState::default();
+        state.attach(sender);
+        state.request(UpdatesCommand::RebootComputer);
+        state.request(UpdatesCommand::RebootComputer);
+        assert!(receiver.try_recv().is_ok());
+        assert!(
+            receiver.try_recv().is_err(),
+            "the second click queues nothing"
+        );
+
+        state.apply(UpdatesEvent::RebootFailed("Not allowed.".to_owned()));
+        assert!(!state.rebooting);
+        assert_eq!(state.error.as_deref(), Some("Not allowed."));
+        state.request(UpdatesCommand::RebootComputer);
+        assert!(receiver.try_recv().is_ok());
     }
 
     #[test]

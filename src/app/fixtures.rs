@@ -365,6 +365,9 @@ pub fn show_rolled_back(cx: &mut Cx, store: Store) {
     store.updates.update(cx, |updates| {
         if let Some(snapshot) = updates.snapshot.as_mut() {
             snapshot.failure = None;
+            if let Some(next) = snapshot.next.as_mut() {
+                next.download = DownloadStatus::Complete;
+            }
             snapshot.rolled_back = Some(RolledBack {
                 failed,
                 restored,

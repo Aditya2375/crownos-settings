@@ -444,13 +444,17 @@ fn a_rollback_holds_the_failed_release() {
     assert!(!app.exists(role(Role::Button).name("Update now")));
 }
 
-/// A low battery blocks Apply with a message next to it, and nothing else.
+/// A low battery shows its message in the notes card and in the failure card,
+/// where an apply can start too. It disables nothing.
 #[test]
-fn a_low_battery_message_stays_next_to_apply() {
+fn a_low_battery_message_shows_where_the_user_clicked() {
     let mut app = updates_window(show_low_battery);
-    assert!(app.exists(
-        role(Role::Text).name("The battery is at 18 %. Connect the charger, then update.")
-    ));
+    assert_eq!(
+        app.count(
+            role(Role::Text).name("The battery is at 18 %. Connect the charger, then update.")
+        ),
+        2
+    );
     assert!(
         !app.find(role(Role::Button).name("Update now"))
             .states

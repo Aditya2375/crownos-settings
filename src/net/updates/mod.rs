@@ -2,8 +2,8 @@
 //! downloads and installs the next CrownOS release.
 //!
 //! The house shape (see [`crate::net`]): [`UpdatesCommand`] for the four
-//! verbs and the reboot that needs no daemon, [`UpdatesEvent`] for what the daemon and the compositor say, and
-//! [`UpdatesState`] in the [`Store`](crate::state::Store). The daemon's
+//! verbs and the reboot that needs no daemon, [`UpdatesEvent`] for what the
+//! daemon and the compositor say, and [`UpdatesState`] in the [`Store`](crate::state::Store). The daemon's
 //! snapshot types are re-exported, not mirrored.
 
 mod daemon;
@@ -68,6 +68,8 @@ pub enum UpdatesEvent {
     Error(String),
     /// The daemon refused to start the update. The text says what to do.
     PowerRequired(String),
+    /// The reboot did not start. The text is the whole message.
+    RebootFailed(String),
     /// The daemon finished the update, but the compositor did not restart
     /// the session.
     SessionRestartFailed(String),

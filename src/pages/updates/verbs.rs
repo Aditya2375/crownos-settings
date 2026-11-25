@@ -1,9 +1,9 @@
 //! The buttons that send a verb to the daemon, and why one is disabled.
 
-use crownui::kit::{ButtonKind, ButtonOptions, ButtonVariant, button};
+use crownui::kit::{ButtonKind, ButtonOptions, ButtonVariant, StatusOptions, Tone, button, status};
 use crownui::prelude::{Element, IntoProp, Listeners, Runtime, Semantic, Signal, View, bind};
 
-use crate::layout::paragraph;
+use crate::layout::{optional, paragraph};
 use crate::net::updates::{FailedStep, UpdatesCommand, UpdatesState, Verb};
 
 /// A button that sends `command`, disabled while the daemon would refuse it.
@@ -25,19 +25,30 @@ pub fn verb_button(
 }
 
 /// Why the daemon refuses `verb` while no step runs; the progress card
-/// already tells about a running step.
+/// already tells about a running step. Nothing shows when it accepts.
 pub fn refusal_reason(updates: Signal<UpdatesState>, verb: Verb) -> impl View {
-    paragraph(bind(move |runtime: &mut Runtime| {
-        updates.with(runtime, |state| {
-            state
-                .snapshot
-                .as_ref()
-                .filter(|snapshot| snapshot.is_idle())
-                .and_then(|snapshot| snapshot.refusal(verb))
-                .unwrap_or_default()
-                .to_owned()
-        })
-    }))
+    optional(
+        move |runtime: &mut Runtime| {
+            updates.with(runtime, |state| {
+                state
+                    .snapshot
+                    .as_ref()
+                    .filter(|snapshot| snapshot.is_idle())
+                    .and_then(|snapshot| snapshot.refusal(verb))
+                    .map(str::to_owned)
+            })
+        },
+        |_, reason| paragraph(reason),
+    )
+}
+
+/// The message of an apply that the daemon refused for a low battery, in
+/// the card where the user clicked.
+pub fn power_refusal(updates: Signal<UpdatesState>) -> impl View {
+    optional(
+        move |runtime: &mut Runtime| updates.with(runtime, |state| state.apply_blocked.clone()),
+        |_, message| status(message).tone(Tone::Danger),
+    )
 }
 
 /// "Update now", "Continue update" while an interrupted update waits, or
@@ -46,7 +57,11 @@ pub fn apply_label(state: &UpdatesState) -> String {
     if state.continues_update() {
         return "Continue update".to_owned();
     }
-    match state.snapshot.as_ref().and_then(|s| s.rolled_back.as_ref()) {
+    match state
+        .snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.rolled_back.as_ref())
+    {
         Some(rolled_back) => format!("Try {} again", rolled_back.failed),
         None => "Update now".to_owned(),
     }

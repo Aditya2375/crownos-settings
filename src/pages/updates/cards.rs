@@ -5,15 +5,15 @@ use crownui::kit::{
     progress, spinner, status,
 };
 use crownui::prelude::{
-    AnyView, Listeners, Runtime, Signal, Styled, View, bind, keyed, spacer, vstack,
+    AnyView, Listeners, Runtime, Semantic, Signal, Styled, View, bind, keyed, spacer, vstack,
 };
 
 use super::entrance::entering;
 use super::notes::notes_view;
-use super::verbs::{apply_label, refusal_reason, retry_command, verb_button};
+use super::verbs::{apply_label, power_refusal, refusal_reason, retry_command, verb_button};
 use super::wording::{after_update_line, rolled_back_body, rolled_back_title};
 use crate::layout::{
-    INLINE_GAP, body_text, headline, inline, nothing, optional, paragraph, setting_row_content,
+    INLINE_GAP, body_text, headline, inline, nothing, paragraph, setting_row_content,
     setting_row_desc, settings_card, settings_divider, spread, when,
 };
 use crate::net::updates::{
@@ -152,6 +152,9 @@ pub fn restart_required_card(updates: Signal<UpdatesState>) -> impl View {
         spacer(),
         button("Restart computer")
             .variant(ButtonVariant::Primary)
+            .disabled(bind(move |runtime| {
+                updates.with(runtime, |state| state.rebooting)
+            }))
             .on_click(move |cx, _| {
                 updates.update(cx, |state| state.request(UpdatesCommand::RebootComputer));
             }),
@@ -199,6 +202,7 @@ pub fn failure_card(
             callout(Tone::Danger, "The update did not finish").body(failure.message),
         ),
         rollback_hint,
+        setting_row_content(power_refusal(updates)),
         setting_row_content(spread((
             spacer(),
             button("Dismiss")
@@ -311,41 +315,41 @@ pub fn notes_card(updates: Signal<UpdatesState>, release: ReleaseNotes) -> impl 
                 .self_stretch(),
             ),
             settings_divider(),
-            setting_row_content(spread((
+            setting_row_content(
                 vstack((
-                    paragraph(bind(move |runtime| {
-                        updates.with(runtime, |state| {
-                            state
-                                .snapshot
-                                .as_ref()
-                                .and_then(|snapshot| snapshot.next.as_ref())
-                                .map(after_update_line)
-                                .unwrap_or_default()
-                        })
-                    })),
+                    spread((
+                        paragraph(bind(move |runtime| {
+                            updates.with(runtime, |state| {
+                                state
+                                    .snapshot
+                                    .as_ref()
+                                    .and_then(|snapshot| snapshot.next.as_ref())
+                                    .map(after_update_line)
+                                    .unwrap_or_default()
+                            })
+                        })),
+                        spacer(),
+                        when(download_pending, move |_| {
+                            verb_button(
+                                "Download",
+                                ButtonVariant::Secondary,
+                                updates,
+                                UpdatesCommand::Download,
+                            )
+                        }),
+                        verb_button(
+                            bind(move |runtime| updates.with(runtime, apply_label)),
+                            ButtonVariant::Primary,
+                            updates,
+                            UpdatesCommand::Apply,
+                        ),
+                    )),
                     refusal_reason(updates, Verb::Apply),
-                    optional(
-                        move |runtime| updates.with(runtime, |state| state.apply_blocked.clone()),
-                        |_, message| status(message).tone(Tone::Danger),
-                    ),
+                    power_refusal(updates),
                 ))
-                .gap(INLINE_GAP),
-                spacer(),
-                when(download_pending, move |_| {
-                    verb_button(
-                        "Download",
-                        ButtonVariant::Secondary,
-                        updates,
-                        UpdatesCommand::Download,
-                    )
-                }),
-                verb_button(
-                    bind(move |runtime| updates.with(runtime, apply_label)),
-                    ButtonVariant::Primary,
-                    updates,
-                    UpdatesCommand::Apply,
-                ),
-            ))),
+                .gap(INLINE_GAP)
+                .self_stretch(),
+            ),
         ))
         .self_stretch(),
     )
