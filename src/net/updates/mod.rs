@@ -2,21 +2,24 @@
 //! downloads and installs the next CrownOS release.
 //!
 //! The house shape (see [`crate::net`]): [`UpdatesCommand`] for the four
-//! verbs, [`UpdatesEvent`] for what the daemon and the compositor say, and
+//! verbs and the reboot that needs no daemon, [`UpdatesEvent`] for what the daemon and the compositor say, and
 //! [`UpdatesState`] in the [`Store`](crate::state::Store). The daemon's
 //! snapshot types are re-exported, not mirrored.
 
 mod daemon;
+mod reboot;
 mod state;
 mod worker;
 
 pub use state::{Link, UpdatesState};
 pub use update_client::proto::{
-    ApplyStep, DownloadStatus, FailedStep, Failure, PendingRestart, Phase, RestartKind, Snapshot,
-    Verb,
+    ApplyStep, DownloadStatus, FailedStep, Failure, NextRelease, PendingRestart, Phase,
+    RestartKind, RolledBack, Snapshot, Verb,
 };
 #[cfg(test)]
-pub use update_client::proto::{InProgress, NextRelease, ReleaseVersion, Rollback, SnapperNumber};
+pub use update_client::proto::{
+    InProgress, PackageName, ReleaseVersion, RestartNeed, Rollback, SnapperNumber,
+};
 
 use crownui::prelude::{Cx, Signal};
 
@@ -30,15 +33,18 @@ pub enum UpdatesCommand {
     /// Carries the kind the restart card shows: a session restart is the
     /// compositor's job after the daemon accepts it.
     Restart(RestartKind),
+    /// Reboots through logind, for a daemon that is too old to answer.
+    RebootComputer,
 }
 
 impl UpdatesCommand {
-    pub fn verb(self) -> Verb {
+    pub fn verb(self) -> Option<Verb> {
         match self {
-            Self::Check => Verb::Check,
-            Self::Download => Verb::Download,
-            Self::Apply => Verb::Apply,
-            Self::Restart(_) => Verb::Restart,
+            Self::Check => Some(Verb::Check),
+            Self::Download => Some(Verb::Download),
+            Self::Apply => Some(Verb::Apply),
+            Self::Restart(_) => Some(Verb::Restart),
+            Self::RebootComputer => None,
         }
     }
 }
@@ -49,6 +55,9 @@ pub enum UpdatesEvent {
     Online,
     /// The daemon cannot be reached. Retries are already scheduled.
     Offline,
+    /// The running daemon is older than this app. Only a restart of the
+    /// computer replaces it.
+    RestartRequired,
     Snapshot(Box<Snapshot>),
     Progress {
         phase: Phase,
@@ -57,6 +66,8 @@ pub enum UpdatesEvent {
     },
     /// A verb failed. Already human-readable.
     Error(String),
+    /// The daemon refused to start the update. The text says what to do.
+    PowerRequired(String),
     /// The daemon finished the update, but the compositor did not restart
     /// the session.
     SessionRestartFailed(String),

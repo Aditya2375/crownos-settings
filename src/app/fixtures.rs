@@ -13,8 +13,8 @@ use crate::net::plugins::{
     LogLevel, LogLine, SelectOption, SettingValue, SettingsSection,
 };
 use crate::net::updates::{
-    ApplyStep, DownloadStatus, FailedStep, Failure, Link as UpdatesLink, NextRelease, Phase,
-    ReleaseVersion, RestartKind, Rollback, SnapperNumber, Snapshot,
+    ApplyStep, DownloadStatus, FailedStep, Failure, Link as UpdatesLink, NextRelease, PackageName,
+    Phase, ReleaseVersion, RestartKind, RestartNeed, Rollback, RolledBack, SnapperNumber, Snapshot,
 };
 use crate::net::voice::VoiceService;
 use crate::net::wallpaper::{Thumbnail, WallpaperEntry};
@@ -322,6 +322,12 @@ fn populate_updates(cx: &mut Cx, store: Store) {
             notes: Some(NEXT_RELEASE_NOTES.to_owned()),
             new_packages: Vec::new(),
             download: DownloadStatus::Pending,
+            needed_restart: PackageName::try_from("linux-cachyos").ok().map(|package| {
+                RestartNeed {
+                    kind: RestartKind::Reboot,
+                    packages: vec![package],
+                }
+            }),
         }),
         failure: Some(Failure {
             step: FailedStep::Apply(ApplyStep::PostUpdate),
@@ -337,6 +343,42 @@ fn populate_updates(cx: &mut Cx, store: Store) {
     store.updates.update(cx, |updates| {
         updates.link = UpdatesLink::Online;
         updates.snapshot = Some(snapshot);
+    });
+}
+
+/// The daemon that runs is older than the app.
+pub fn show_restart_required(cx: &mut Cx, store: Store) {
+    store.updates.update(cx, |updates| {
+        updates.link = UpdatesLink::RestartRequired;
+        updates.snapshot = None;
+    });
+}
+
+/// The computer booted the root that a rollback made.
+pub fn show_rolled_back(cx: &mut Cx, store: Store) {
+    let (Ok(failed), Ok(restored)) = (
+        "0.4.1".parse::<ReleaseVersion>(),
+        "0.4.0".parse::<ReleaseVersion>(),
+    ) else {
+        return;
+    };
+    store.updates.update(cx, |updates| {
+        if let Some(snapshot) = updates.snapshot.as_mut() {
+            snapshot.failure = None;
+            snapshot.rolled_back = Some(RolledBack {
+                failed,
+                restored,
+                snapshot: SnapperNumber(7),
+            });
+        }
+    });
+}
+
+/// The daemon refused to apply on a low battery.
+pub fn show_low_battery(cx: &mut Cx, store: Store) {
+    store.updates.update(cx, |updates| {
+        updates.apply_blocked =
+            Some("The battery is at 18 %. Connect the charger, then update.".to_owned());
     });
 }
 

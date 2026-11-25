@@ -11,13 +11,14 @@ use crownui::prelude::{
 use super::entrance::entering;
 use super::notes::notes_view;
 use super::verbs::{apply_label, refusal_reason, retry_command, verb_button};
+use super::wording::{after_update_line, rolled_back_body, rolled_back_title};
 use crate::layout::{
-    INLINE_GAP, body_text, headline, inline, nothing, paragraph, setting_row_content,
+    INLINE_GAP, body_text, headline, inline, nothing, optional, paragraph, setting_row_content,
     setting_row_desc, settings_card, settings_divider, spread, when,
 };
 use crate::net::updates::{
-    ApplyStep, DownloadStatus, Failure, PendingRestart, Phase, RestartKind, UpdatesCommand,
-    UpdatesState, Verb,
+    ApplyStep, DownloadStatus, Failure, PendingRestart, Phase, RestartKind, RolledBack,
+    UpdatesCommand, UpdatesState, Verb,
 };
 use crate::util::markdown;
 use crate::util::os_release::installed_version_id;
@@ -142,6 +143,25 @@ fn status_view(update_status: UpdateStatus) -> AnyView {
 pub fn offline_card() -> impl View {
     settings_card((setting_row_content(
         status("The update service is not running").tone(Tone::Danger),
+    ),))
+}
+
+pub fn restart_required_card(updates: Signal<UpdatesState>) -> impl View {
+    settings_card((setting_row_content(spread((
+        status("Restart the computer to finish the update.").tone(Tone::Warning),
+        spacer(),
+        button("Restart computer")
+            .variant(ButtonVariant::Primary)
+            .on_click(move |cx, _| {
+                updates.update(cx, |state| state.request(UpdatesCommand::RebootComputer));
+            }),
+    ))),))
+}
+
+pub fn rolled_back_card(rolled_back: RolledBack) -> impl View {
+    settings_card((setting_row_content(
+        callout(Tone::Warning, rolled_back_title(&rolled_back))
+            .body(rolled_back_body(&rolled_back)),
     ),))
 }
 
@@ -292,7 +312,24 @@ pub fn notes_card(updates: Signal<UpdatesState>, release: ReleaseNotes) -> impl 
             ),
             settings_divider(),
             setting_row_content(spread((
-                refusal_reason(updates, Verb::Apply),
+                vstack((
+                    paragraph(bind(move |runtime| {
+                        updates.with(runtime, |state| {
+                            state
+                                .snapshot
+                                .as_ref()
+                                .and_then(|snapshot| snapshot.next.as_ref())
+                                .map(after_update_line)
+                                .unwrap_or_default()
+                        })
+                    })),
+                    refusal_reason(updates, Verb::Apply),
+                    optional(
+                        move |runtime| updates.with(runtime, |state| state.apply_blocked.clone()),
+                        |_, message| status(message).tone(Tone::Danger),
+                    ),
+                ))
+                .gap(INLINE_GAP),
                 spacer(),
                 when(download_pending, move |_| {
                     verb_button(

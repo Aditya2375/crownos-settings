@@ -14,7 +14,8 @@ const LONGEST_RETRY: Duration = Duration::from_secs(10);
 
 const NOT_ALLOWED: &str = "Only an administrator can update this computer.";
 
-/// Invariant: `client` being `None` always comes with a `retry_at`.
+/// Invariant: `client` being `None` comes with a `retry_at`, except after
+/// [`Daemon::require_restart`]: the daemon stays old until the computer restarts.
 pub(super) struct Daemon {
     pub(super) client: Option<UpdateClient>,
     pub(super) retry_at: Option<Instant>,
@@ -59,8 +60,15 @@ impl Daemon {
                 self.say(UpdatesEvent::Online);
                 self.say(UpdatesEvent::Snapshot(Box::new(snapshot)));
             }
+            Err(ClientError::RestartRequired) => self.require_restart(),
             Err(_) => self.lost(),
         }
+    }
+
+    fn require_restart(&mut self) {
+        self.client = None;
+        self.retry_at = None;
+        self.say(UpdatesEvent::RestartRequired);
     }
 
     /// Drop the client, arm the retry with backoff, say so once per outage.
@@ -87,6 +95,10 @@ impl Daemon {
     pub(super) fn report(&mut self, error: ClientError) {
         let message = match error {
             ClientError::Unavailable(_) => return self.lost(),
+            ClientError::RestartRequired => return self.require_restart(),
+            ClientError::PowerRequired(message) => {
+                return self.say(UpdatesEvent::PowerRequired(message));
+            }
             ClientError::NotAllowed => NOT_ALLOWED.to_owned(),
             ClientError::WrongPhase(reason) => reason,
             ClientError::Ipc(source) => format!("The update service failed: {source}"),

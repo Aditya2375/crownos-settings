@@ -5,6 +5,7 @@ use tokio::time::{Instant, sleep_until};
 use update_client::ClientError;
 
 use super::daemon::Daemon;
+use super::reboot::reboot_computer;
 use super::{RestartKind, UpdatesCommand, UpdatesEvent};
 use crate::net::session::restart_session;
 use crate::util::worker::MessageProxy;
@@ -47,6 +48,14 @@ pub(super) async fn run(
 }
 
 async fn execute(daemon: &mut Daemon, command: UpdatesCommand) {
+    if command == UpdatesCommand::RebootComputer {
+        if let Err(error) = reboot_computer().await {
+            daemon.say(UpdatesEvent::Error(format!(
+                "The computer did not restart: {error:#}"
+            )));
+        }
+        return;
+    }
     let Some(client) = daemon.client().await else {
         return;
     };
@@ -55,6 +64,7 @@ async fn execute(daemon: &mut Daemon, command: UpdatesCommand) {
         UpdatesCommand::Download => client.download().await,
         UpdatesCommand::Apply => client.apply().await,
         UpdatesCommand::Restart(_) => client.restart().await,
+        UpdatesCommand::RebootComputer => return,
     };
     match accepted {
         Ok(()) if command == UpdatesCommand::Restart(RestartKind::Session) => {

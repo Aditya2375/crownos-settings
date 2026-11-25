@@ -6,9 +6,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use crowntest::{Role, TestApp, role, text};
-use crownui::prelude::component;
+use crownui::prelude::{Cx, component};
 
-use super::fixtures::populate;
+use super::fixtures::{populate, show_low_battery, show_restart_required, show_rolled_back};
 use super::root::shell;
 use crate::net::outputs::{Confirmation, InfoState, Mode, Monitor, Transform};
 use crate::net::updates::{ApplyStep, DownloadStatus, InProgress};
@@ -296,11 +296,7 @@ fn the_microphone_picker_lists_pipewire_sources_by_description() {
 #[test]
 #[ignore = "needs a GPU; writes PNGs for manual inspection"]
 fn render_every_page() {
-    use crownui::ext::{InlineApp, TextSystem};
-    use crownui::kit::{INTER_FAMILY, inter_font};
     use crownui::prelude::Size;
-    use impeller::{ImpellerBackend, Offscreen};
-    use taffy_layout::TaffyEngine;
 
     let Some(dir) = std::env::var_os("CROWNSETTINGS_RENDER_DIR") else {
         return;
@@ -313,11 +309,6 @@ fn render_every_page() {
         .filter(|ordinal| only.is_none_or(|only| only == *ordinal))
         .flat_map(|ordinal| [(ordinal, false), (ordinal, true)]);
     for (ordinal, live) in shots {
-        let surface = Offscreen {
-            width: size.width as u32,
-            height: size.height as u32,
-            scale: 1.0,
-        };
         let root = component(move |cx| {
             let store = Store::defaults(cx);
             if live {
@@ -329,28 +320,142 @@ fn render_every_page() {
             }
             shell(cx, store, ordinal)
         });
-        let mut app = InlineApp::<ImpellerBackend, TaffyEngine>::with_surface(
-            root,
-            TaffyEngine::new(),
-            size,
-            1.0,
-            &surface,
-        )
-        .expect("an offscreen renderer");
-        app.text_cache()
-            .system_mut()
-            .register_font(inter_font().to_vec(), Some(INTER_FAMILY))
-            .expect("Inter registers");
-        app.settle().expect("a frame renders");
-        let pixels = app.renderer_mut().read_pixels().expect("pixels read back");
-        let png = impeller::encode_png(&pixels).expect("PNG encodes");
         let name = if live {
             format!("{ordinal}-live.png")
         } else {
             format!("{ordinal}.png")
         };
-        std::fs::write(std::path::Path::new(&dir).join(name), png).expect("PNG written");
+        write_png(root, size, &std::path::Path::new(&dir).join(name));
     }
+}
+
+/// Renders the System Updates page in each state of the update hardening
+/// into `$CROWNSETTINGS_RENDER_DIR/updates-<state>.png`. Impeller crashes on
+/// the second offscreen target of a process: set `CROWNSETTINGS_RENDER_STATE`
+/// to render one state for each run.
+#[test]
+#[ignore = "needs a GPU; writes PNGs for manual inspection"]
+fn render_update_states() {
+    use crownui::prelude::Size;
+
+    let Some(dir) = std::env::var_os("CROWNSETTINGS_RENDER_DIR") else {
+        return;
+    };
+    let only = std::env::var("CROWNSETTINGS_RENDER_STATE").ok();
+    for (name, show) in update_states() {
+        if only.as_deref().is_some_and(|only| only != name) {
+            continue;
+        }
+        write_png(
+            updates_root(show),
+            Size::new(WIDTH, 1000.0),
+            &std::path::Path::new(&dir).join(format!("updates-{name}.png")),
+        );
+    }
+}
+
+fn write_png(
+    root: impl crownui::prelude::View + 'static,
+    size: crownui::prelude::Size,
+    path: &std::path::Path,
+) {
+    use crownui::ext::{InlineApp, TextSystem};
+    use crownui::kit::{INTER_FAMILY, inter_font};
+    use impeller::{ImpellerBackend, Offscreen};
+    use taffy_layout::TaffyEngine;
+
+    let surface = Offscreen {
+        width: size.width as u32,
+        height: size.height as u32,
+        scale: 1.0,
+    };
+    let mut app = InlineApp::<ImpellerBackend, TaffyEngine>::with_surface(
+        root,
+        TaffyEngine::new(),
+        size,
+        1.0,
+        &surface,
+    )
+    .expect("an offscreen renderer");
+    app.text_cache()
+        .system_mut()
+        .register_font(inter_font().to_vec(), Some(INTER_FAMILY))
+        .expect("Inter registers");
+    app.settle().expect("a frame renders");
+    let pixels = app.renderer_mut().read_pixels().expect("pixels read back");
+    let png = impeller::encode_png(&pixels).expect("PNG encodes");
+    std::fs::write(path, png).expect("PNG written");
+}
+
+type ShowUpdateState = fn(&mut Cx, Store);
+
+fn update_states() -> [(&'static str, ShowUpdateState); 4] {
+    [
+        ("restart-after-update", |_, _| {}),
+        ("restart-required", show_restart_required),
+        ("rolled-back", show_rolled_back),
+        ("low-battery", show_low_battery),
+    ]
+}
+
+fn updates_root(show: ShowUpdateState) -> impl crownui::prelude::View {
+    component(move |cx| {
+        let store = Store::defaults(cx);
+        populate(cx, store);
+        show(cx, store);
+        shell(cx, store, ordinal_of("System Updates"))
+    })
+}
+
+fn updates_window(show: ShowUpdateState) -> TestApp {
+    let mut app = TestApp::with_size(updates_root(show), WIDTH, 1000.0);
+    app.settle();
+    app
+}
+
+/// The restart is visible before Apply, with the packages that cause it.
+#[test]
+fn the_restart_an_update_needs_shows_before_apply() {
+    let mut app = updates_window(|_, _| {});
+    assert!(app.exists(
+        role(Role::Text).name("After the update: Restart computer. It updates linux-cachyos.")
+    ));
+}
+
+/// An old daemon asks for a restart of the computer, not for a retry.
+#[test]
+fn an_old_daemon_asks_for_a_restart_of_the_computer() {
+    let mut app = updates_window(show_restart_required);
+    assert!(app.exists(role(Role::Text).name("Restart the computer to finish the update.")));
+    assert!(app.exists(role(Role::Button).name("Restart computer")));
+    assert!(!app.exists(role(Role::Text).name("The update service is not running")));
+    assert!(!app.exists(role(Role::Button).name("Update now")));
+}
+
+/// A rollback holds the failed release until the user tries it again.
+#[test]
+fn a_rollback_holds_the_failed_release() {
+    let mut app = updates_window(show_rolled_back);
+    assert!(app.exists(role(Role::Text).name("You went back to 0.4.0")));
+    assert!(app.exists(
+        role(Role::Text).name("The update to 0.4.1 is held until you choose to try again.")
+    ));
+    assert!(app.exists(role(Role::Button).name("Try 0.4.1 again")));
+    assert!(!app.exists(role(Role::Button).name("Update now")));
+}
+
+/// A low battery blocks Apply with a message next to it, and nothing else.
+#[test]
+fn a_low_battery_message_stays_next_to_apply() {
+    let mut app = updates_window(show_low_battery);
+    assert!(app.exists(
+        role(Role::Text).name("The battery is at 18 %. Connect the charger, then update.")
+    ));
+    assert!(
+        !app.find(role(Role::Button).name("Update now"))
+            .states
+            .disabled
+    );
 }
 
 /// The next release brings its notes and verbs, a failure its way back, and

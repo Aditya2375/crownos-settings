@@ -17,7 +17,9 @@ pub fn verb_button(
     button(label)
         .variant(variant)
         .disabled(bind(move |runtime| {
-            updates.with(runtime, |state| state.refuses(verb))
+            updates.with(runtime, |state| {
+                verb.is_some_and(|verb| state.refuses(verb))
+            })
         }))
         .on_click(move |cx, _| updates.update(cx, |state| state.request(command)))
 }
@@ -38,14 +40,16 @@ pub fn refusal_reason(updates: Signal<UpdatesState>, verb: Verb) -> impl View {
     }))
 }
 
-/// "Update now", or "Continue update" while an interrupted update waits.
+/// "Update now", "Continue update" while an interrupted update waits, or
+/// "Try 0.4.1 again" for a release that a rollback holds.
 pub fn apply_label(state: &UpdatesState) -> String {
-    let label = if state.continues_update() {
-        "Continue update"
-    } else {
-        "Update now"
-    };
-    label.to_owned()
+    if state.continues_update() {
+        return "Continue update".to_owned();
+    }
+    match state.snapshot.as_ref().and_then(|s| s.rolled_back.as_ref()) {
+        Some(rolled_back) => format!("Try {} again", rolled_back.failed),
+        None => "Update now".to_owned(),
+    }
 }
 
 /// The command that tries the failed step again: the restart that is still
@@ -66,5 +70,32 @@ pub fn retry_command(state: &UpdatesState) -> (UpdatesCommand, &'static str) {
         Some(FailedStep::Apply(_)) if snapshot.next.is_some() => (UpdatesCommand::Apply, TRY_AGAIN),
         Some(FailedStep::Download) => (UpdatesCommand::Download, TRY_AGAIN),
         _ => (UpdatesCommand::Check, TRY_AGAIN),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::updates::{RolledBack, SnapperNumber, Snapshot};
+
+    fn state_with(snapshot: Snapshot) -> UpdatesState {
+        let mut state = UpdatesState::default();
+        state.snapshot = Some(snapshot);
+        state
+    }
+
+    #[test]
+    fn the_apply_label_follows_the_state() -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(apply_label(&state_with(Snapshot::default())), "Update now");
+        let held = state_with(Snapshot {
+            rolled_back: Some(RolledBack {
+                failed: "0.4.1".parse()?,
+                restored: "0.4.0".parse()?,
+                snapshot: SnapperNumber(7),
+            }),
+            ..Snapshot::default()
+        });
+        assert_eq!(apply_label(&held), "Try 0.4.1 again");
+        Ok(())
     }
 }

@@ -17,6 +17,7 @@ pub enum Link {
     Connecting,
     Online,
     Offline,
+    RestartRequired,
 }
 
 /// How far the running step is, as its last output line said.
@@ -37,6 +38,8 @@ pub struct UpdatesState {
     pub log: VecDeque<String>,
     /// The last failed verb, until the user dismisses it.
     pub error: Option<String>,
+    /// Why the daemon refused to apply, until the next command.
+    pub apply_blocked: Option<String>,
     dismissed_failure: Option<Failure>,
 }
 
@@ -47,6 +50,7 @@ impl UpdatesState {
 
     pub fn request(&mut self, command: UpdatesCommand) {
         self.error = None;
+        self.apply_blocked = None;
         let Some(sender) = self.sender.as_ref() else {
             return;
         };
@@ -99,18 +103,22 @@ impl UpdatesState {
         (!matches!(phase, Phase::Idle | Phase::Checking)).then_some(phase)
     }
 
+    fn forget_daemon(&mut self, link: Link) {
+        self.link = link;
+        self.snapshot = None;
+        self.progress = None;
+        self.log.clear();
+    }
+
     pub(super) fn apply(&mut self, event: UpdatesEvent) {
         match event {
             UpdatesEvent::Online => {
                 self.link = Link::Online;
                 self.error = None;
+                self.apply_blocked = None;
             }
-            UpdatesEvent::Offline => {
-                self.link = Link::Offline;
-                self.snapshot = None;
-                self.progress = None;
-                self.log.clear();
-            }
+            UpdatesEvent::Offline => self.forget_daemon(Link::Offline),
+            UpdatesEvent::RestartRequired => self.forget_daemon(Link::RestartRequired),
             UpdatesEvent::Snapshot(snapshot) => {
                 if self
                     .progress
@@ -138,6 +146,7 @@ impl UpdatesState {
                 }
             }
             UpdatesEvent::Error(message) => self.error = Some(message),
+            UpdatesEvent::PowerRequired(message) => self.apply_blocked = Some(message),
             UpdatesEvent::SessionRestartFailed(message) => {
                 self.error = Some(format!(
                     "The desktop did not restart: {message}. Log out and log in again to finish the update."
@@ -293,6 +302,34 @@ mod tests {
             receiver.try_recv().ok(),
             Some(UpdatesCommand::Restart(RestartKind::Session))
         );
+    }
+
+    #[test]
+    fn an_old_daemon_ends_in_the_restart_state_and_keeps_no_snapshot() {
+        let mut state = UpdatesState::default();
+        state.apply(UpdatesEvent::Online);
+        state.apply(UpdatesEvent::Snapshot(snapshot(Phase::Idle, &["old"])));
+        state.apply(UpdatesEvent::RestartRequired);
+        assert_eq!(state.link, Link::RestartRequired);
+        assert_eq!(state.snapshot, None);
+        assert!(state.refuses(Verb::Check));
+    }
+
+    #[test]
+    fn a_power_refusal_stays_until_the_next_command() {
+        let (sender, _receiver) = unbounded_channel();
+        let mut state = UpdatesState::default();
+        state.attach(sender);
+        state.apply(UpdatesEvent::PowerRequired(
+            "The battery is at 18 %.".to_owned(),
+        ));
+        assert_eq!(
+            state.apply_blocked.as_deref(),
+            Some("The battery is at 18 %.")
+        );
+        assert_eq!(state.error, None, "the refusal is not an error card");
+        state.request(UpdatesCommand::Apply);
+        assert_eq!(state.apply_blocked, None);
     }
 
     #[test]

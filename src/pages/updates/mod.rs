@@ -5,6 +5,7 @@ mod cards;
 mod entrance;
 mod notes;
 mod verbs;
+mod wording;
 
 use crownui::kit::icons;
 use crownui::prelude::{AnyView, Cx};
@@ -34,6 +35,10 @@ fn build(_cx: &mut Cx, store: Store) -> AnyView {
                 move |runtime| updates.with(runtime, |state| state.link == Link::Offline),
                 |_| cards::offline_card(),
             ),
+            when(
+                move |runtime| updates.with(runtime, |state| state.link == Link::RestartRequired),
+                move |_| cards::restart_required_card(updates),
+            ),
             optional(
                 move |runtime| updates.with(runtime, |state| state.error.clone()),
                 move |_, message| cards::error_card(updates, message),
@@ -41,6 +46,14 @@ fn build(_cx: &mut Cx, store: Store) -> AnyView {
             optional(
                 move |runtime| updates.with(runtime, cards::failure_of),
                 move |_, failure| cards::failure_card(updates, failure),
+            ),
+            optional(
+                move |runtime| {
+                    updates.with(runtime, |state| {
+                        state.snapshot.as_ref()?.rolled_back.clone()
+                    })
+                },
+                |_, rolled_back| cards::rolled_back_card(rolled_back),
             ),
             optional(
                 move |runtime| {
