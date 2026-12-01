@@ -1,6 +1,6 @@
 use crownui::AppConfig;
 use crownui::kit::{INTER_FAMILY, inter_font};
-use crownui::prelude::BLACK;
+use crownui::prelude::TRANSPARENT;
 
 /// Wide enough for the sidebar plus a comfortable card column.
 const INITIAL_SIZE: (u32, u32) = (1040, 720);
@@ -13,8 +13,7 @@ pub fn window_config() -> AppConfig {
         .app_id("crownsettings")
         .size(INITIAL_SIZE.0, INITIAL_SIZE.1)
         .min_size(MIN_SIZE.0, MIN_SIZE.1)
-        // The palette's surfaces are translucent; what shows through them is
-        // black, as it always was, rather than the toolkit's white.
-        .clear_color(BLACK)
+        // The sidebar stands on the frame glass that the compositor draws.
+        .clear_color(TRANSPARENT)
         .font(inter_font().to_vec(), Some(INTER_FAMILY))
 }
