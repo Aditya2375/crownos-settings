@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use crownos_config::schema::Compositor;
 use crownui::kit::{icons, toggle};
-use crownui::prelude::{AnyView, Cx, Signal, View, bind};
+use crownui::prelude::{AnyView, Cx, Signal, Store as Cell, View, bind};
 
 use crate::layout::{optional, setting_row_desc, settings_card_titled, settings_divider};
-use crate::net::gaming::{self, Gaming};
+use crate::net::gaming::{self, Gaming, PackageAction};
 use crate::pages::display::adaptive_sync;
 use crate::pages::display::output_names::OutputNames;
 use crate::pages::{PageDescriptor, page};
@@ -99,27 +99,78 @@ fn hold_performance_row(cx: &mut Cx, store: Store) -> impl View {
 }
 
 /// The gaming packages, installed in the background the way Windows apps
-/// support is.
+/// support is. The switch is optimistic: it shows the wanted state at once
+/// and snaps back to the real one when the helper answers. Requests
+/// serialize, and a click made while one runs is kept and sent after it, so
+/// the bridge never drops it.
 fn packages_row(cx: &mut Cx) -> impl View {
     let status = cx.signal(Gaming::current());
-    let requests = mailbox(cx, move |cx, on: bool| {
-        cx.spawn(gaming::request(on), move |cx, now| {
-            status.set(cx, now);
-        });
+    let initially_on = status.with_untracked(cx, |status| status.is_on());
+    let wanted = cx.signal(initially_on);
+    let failure: Signal<Option<String>> = cx.signal(None);
+    let busy = cx.store(false);
+    let queued = cx.store(None::<PackageAction>);
+    let requests = mailbox(cx, move |cx, action: PackageAction| {
+        if busy.with(cx, |busy| *busy) {
+            queued.update(cx, |slot| *slot = Some(action));
+        } else {
+            run_request(cx, action, status, wanted, failure, busy, queued);
+        }
     });
     let on = bridge(
         cx,
-        move |runtime| status.get(runtime).is_on(),
-        move |_, on| {
-            let _ = requests.send(on);
+        move |runtime| wanted.get(runtime),
+        move |cx, on| {
+            wanted.set(cx, on);
+            let _ = requests.send(if on {
+                PackageAction::Enable
+            } else {
+                PackageAction::Disable
+            });
         },
     );
     recheck_while_installing(cx, status);
     setting_row_desc(
         "Gaming packages",
-        bind(move |runtime| packages_description(status.get(runtime)).to_owned()),
+        bind(move |runtime| match failure.get(runtime) {
+            Some(error) => error,
+            None => packages_description(status.get(runtime)).to_owned(),
+        }),
         toggle(on),
     )
+}
+
+/// Runs one helper request, then any click that arrived while it ran. A
+/// finished request refreshes the real state; a failed one says so in the
+/// row.
+fn run_request(
+    cx: &mut Cx,
+    action: PackageAction,
+    status: Signal<Gaming>,
+    wanted: Signal<bool>,
+    failure: Signal<Option<String>>,
+    busy: Cell<bool>,
+    queued: Cell<Option<PackageAction>>,
+) {
+    busy.update(cx, |busy| *busy = true);
+    cx.spawn(gaming::request(action), move |cx, reply| {
+        busy.update(cx, |busy| *busy = false);
+        let now = match reply {
+            Ok((now, _)) => {
+                failure.set(cx, None);
+                now
+            }
+            Err(error) => {
+                failure.set(cx, Some(error));
+                Gaming::current()
+            }
+        };
+        status.set(cx, now);
+        wanted.set(cx, now.is_on());
+        if let Some(next) = queued.update(cx, |slot| slot.take()) {
+            run_request(cx, next, status, wanted, failure, busy, queued);
+        }
+    });
 }
 
 fn recheck_while_installing(cx: &mut Cx, status: Signal<Gaming>) {
