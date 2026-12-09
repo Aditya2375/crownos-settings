@@ -99,7 +99,7 @@ pub fn hdr_row(cx: &mut Cx, store: Store, names: OutputNames) -> impl View + use
         settings_divider(),
         setting_row_desc(
             "HDR",
-            "Scan out BT.2100 PQ for HDR content",
+            "Shows HDR content with its full brightness and colour",
             toggle(on).label("HDR"),
         ),
     ))
@@ -147,9 +147,7 @@ mod tests {
 
         scan_out_hdr(&mut compositor, &monitor, true);
         assert_eq!(
-            monitor
-                .setting(&compositor)
-                .and_then(|setting| setting.hdr),
+            monitor.setting(&compositor).and_then(|setting| setting.hdr),
             Some(true)
         );
 
