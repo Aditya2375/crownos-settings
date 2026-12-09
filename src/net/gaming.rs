@@ -21,6 +21,12 @@ pub enum Gaming {
     Ready,
 }
 
+/// False on a system without crownos-base's gaming helper: then the packages
+/// switch has nothing to run, so the page leaves it out.
+pub fn helper_installed() -> bool {
+    Path::new(HELPER).exists()
+}
+
 impl Gaming {
     pub fn current() -> Self {
         match (Path::new(ENABLED_LINK).exists(), Path::new(STEAM).exists()) {
@@ -58,7 +64,8 @@ impl PackageAction {
 /// inside the blocking task, off the async executor.
 pub async fn request(action: PackageAction) -> Result<(Gaming, AdminAction), String> {
     tokio::task::spawn_blocking(move || {
-        let outcome = run_as_admin(HELPER, &[action.as_str()]).map_err(|error| error.to_string())?;
+        let outcome =
+            run_as_admin(HELPER, &[action.as_str()]).map_err(|error| error.to_string())?;
         Ok((Gaming::current(), outcome))
     })
     .await

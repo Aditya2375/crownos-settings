@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use crownos_config::schema::Compositor;
 use crownui::kit::{icons, toggle};
-use crownui::prelude::{AnyView, Cx, Signal, Store as Cell, View, bind};
+use crownui::prelude::{AnyView, Cx, Signal, Store as Cell, View, bind, vstack};
 
-use crate::layout::{optional, setting_row_desc, settings_card_titled, settings_divider};
+use crate::layout::{optional, setting_row_desc, settings_card_titled, settings_divider, when};
 use crate::net::gaming::{self, Gaming, PackageAction};
 use crate::pages::display::adaptive_sync;
 use crate::pages::display::output_names::OutputNames;
@@ -27,26 +27,29 @@ pub const PAGE: PageDescriptor = PageDescriptor {
 };
 
 fn build(cx: &mut Cx, store: Store) -> AnyView {
+    let helper_installed = gaming::helper_installed();
     page(
         &PAGE,
         (settings_card_titled(
             "Gaming",
             (
-                adaptive_sync_row(cx, store),
-                settings_divider(),
+                adaptive_sync_row(store),
                 tearing_row(cx, store),
                 settings_divider(),
                 hold_performance_row(cx, store),
-                settings_divider(),
-                packages_row(cx),
+                when(
+                    move |_| helper_installed,
+                    |cx| vstack((settings_divider(), packages_row(cx))),
+                ),
             ),
         ),),
     )
 }
 
-/// Adaptive sync for the primary monitor, the one a game is showing on.
-/// Hidden while no connected monitor can do variable refresh.
-fn adaptive_sync_row(cx: &mut Cx, store: Store) -> impl View {
+/// Adaptive sync for the primary monitor, the one a game is showing on, and
+/// the divider under it. Hidden while no connected monitor can do variable
+/// refresh.
+fn adaptive_sync_row(store: Store) -> impl View {
     let outputs = store.outputs;
     optional(
         move |runtime| {
@@ -60,7 +63,12 @@ fn adaptive_sync_row(cx: &mut Cx, store: Store) -> impl View {
                     .and_then(OutputNames::of)
             })
         },
-        move |cx, names| adaptive_sync::row(cx, store, names, false),
+        move |cx, names| {
+            vstack((
+                adaptive_sync::row(cx, store, names, false),
+                settings_divider(),
+            ))
+        },
     )
 }
 
@@ -68,9 +76,15 @@ fn adaptive_sync_row(cx: &mut Cx, store: Store) -> impl View {
 fn tearing_row(cx: &mut Cx, store: Store) -> impl View {
     let tearing = bridge(
         cx,
-        move |runtime| store.section(runtime, |c: &Compositor| c.gaming.allow_tearing),
+        move |runtime| {
+            store.section(runtime, |compositor: &Compositor| {
+                compositor.gaming.allow_tearing
+            })
+        },
         move |runtime, on| {
-            store.update(runtime, |c: &mut Compositor| c.gaming.allow_tearing = on);
+            store.update(runtime, |compositor: &mut Compositor| {
+                compositor.gaming.allow_tearing = on;
+            });
         },
     );
     setting_row_desc(
@@ -84,10 +98,14 @@ fn tearing_row(cx: &mut Cx, store: Store) -> impl View {
 fn hold_performance_row(cx: &mut Cx, store: Store) -> impl View {
     let hold = bridge(
         cx,
-        move |runtime| store.section(runtime, |c: &Compositor| c.gaming.hold_performance_profile),
+        move |runtime| {
+            store.section(runtime, |compositor: &Compositor| {
+                compositor.gaming.hold_performance_profile
+            })
+        },
         move |runtime, on| {
-            store.update(runtime, |c: &mut Compositor| {
-                c.gaming.hold_performance_profile = on;
+            store.update(runtime, |compositor: &mut Compositor| {
+                compositor.gaming.hold_performance_profile = on;
             });
         },
     );
@@ -103,7 +121,7 @@ fn hold_performance_row(cx: &mut Cx, store: Store) -> impl View {
 /// and snaps back to the real one when the helper answers. Requests
 /// serialize, and a click made while one runs is kept and sent after it, so
 /// the bridge never drops it.
-fn packages_row(cx: &mut Cx) -> impl View {
+fn packages_row(cx: &mut Cx) -> impl View + use<> {
     let status = cx.signal(Gaming::current());
     let initially_on = status.with_untracked(cx, |status| status.is_on());
     let wanted = cx.signal(initially_on);
@@ -188,7 +206,7 @@ fn recheck_while_installing(cx: &mut Cx, status: Signal<Gaming>) {
 
 fn packages_description(status: Gaming) -> &'static str {
     match status {
-        Gaming::Off => "Steam, Proton and the CachyOS gaming tools",
+        Gaming::Off => "Steam, Proton and the gaming tools",
         Gaming::Installing => {
             "Setting up in the background; the packages install once you're online"
         }
