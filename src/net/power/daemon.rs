@@ -2,11 +2,11 @@
 //!
 //! ppd ≥ 0.20 renamed itself; both names are served by the same daemon and
 //! older builds answer only to the first, so both are tried. The same
-/// client crownbar's `crates/integrations/src/power/` speaks, so the two
-/// always agree on what the machine runs on.
+//! client crownbar's `crates/integrations/src/power/` speaks, so the two
+//! always agree on what the machine runs on.
 use std::collections::HashMap;
 
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt};
 use zbus::{Connection, proxy, zvariant::OwnedValue};
 
 use super::{PowerProfiles as Snapshot, Profile};
@@ -76,7 +76,9 @@ pub async fn read(proxy: &PowerProfilesProxy<'_>) -> zbus::Result<Snapshot> {
 /// Anything the daemon changes on its own. Yields once per change; the
 /// caller re-reads, because the properties move together often enough that
 /// tracking them separately would only add races.
-pub async fn changes(proxy: &PowerProfilesProxy<'_>) -> impl StreamExt<Item = ()> + '_ {
+pub async fn changes<'proxy>(
+    proxy: &PowerProfilesProxy<'proxy>,
+) -> impl Stream<Item = ()> + use<'proxy> {
     let active = proxy.receive_active_profile_changed().await;
     let degraded = proxy.receive_performance_degraded_changed().await;
     futures_util::stream::select(active.map(|_| ()), degraded.map(|_| ()))
